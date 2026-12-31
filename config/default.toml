@@ -159,6 +159,12 @@ high_watermark_ratio = 0.95
 # Evict down to this fraction of capacity_gb (0.70 = 70%).
 low_watermark_ratio = 0.70
 
+# Optional filesystem pressure GC. Set both ratios to enable it, even with
+# no capacity_gb. Check only cache filesystems, independently of heartbeats.
+# disk_high_watermark_ratio = 0.75
+# disk_low_watermark_ratio = 0.65
+disk_check_interval_secs = 10
+
 # EXPERIMENTAL: P2P has not been tested in production. Keep it disabled in
 # production unless the deployment accepts that operational risk.
 [p2p]

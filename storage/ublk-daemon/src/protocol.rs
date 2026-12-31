@@ -72,6 +72,12 @@ pub enum DaemonRequest {
     },
     /// Query daemon capabilities (e.g., dynamic resize support).
     GetFeatures,
+    /// Best-effort eviction from the cache owned by this global config.
+    ReclaimCache {
+        global_config: PathBuf,
+        expected_dev: u64,
+        target_bytes: u64,
+    },
     /// Report that the sandbox owning a memory-snapshot device finished
     /// booting (envd ready), releasing its held background downloads.
     /// `device_key` is the image.json path the device was opened with.
@@ -238,6 +244,10 @@ pub enum DaemonResponse {
         image_config_path: PathBuf,
     },
     Released,
+    CacheReclaimed {
+        entries: usize,
+        bytes: u64,
+    },
     Features {
         flags: u64,
     },
@@ -347,6 +357,36 @@ mod tests {
         let tool: ResizeToolSpec =
             serde_json::from_str(r#"{"binary":"/opt/overlaybd-resize"}"#).unwrap();
         assert_eq!(tool.timeout_secs, 120);
+    }
+
+    #[test]
+    fn reclaim_cache_round_trip() {
+        let req = DaemonRequest::ReclaimCache {
+            global_config: "/global.json".into(),
+            expected_dev: 2,
+            target_bytes: 4096,
+        };
+        let bytes = serde_json::to_vec(&req).unwrap();
+        assert!(matches!(
+            serde_json::from_slice(&bytes).unwrap(),
+            DaemonRequest::ReclaimCache {
+                expected_dev: 2,
+                target_bytes: 4096,
+                ..
+            }
+        ));
+        let bytes = serde_json::to_vec(&DaemonResponse::CacheReclaimed {
+            entries: 1,
+            bytes: 4096,
+        })
+        .unwrap();
+        assert!(matches!(
+            serde_json::from_slice(&bytes).unwrap(),
+            DaemonResponse::CacheReclaimed {
+                entries: 1,
+                bytes: 4096
+            }
+        ));
     }
 
     #[test]

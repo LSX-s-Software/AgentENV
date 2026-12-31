@@ -106,6 +106,11 @@ pub struct ImageCacheGcConfig {
     /// Evict down to `capacity_gb` * this ratio once the high watermark trips.
     #[config(default = 0.70)]
     pub low_watermark_ratio: f64,
+    /// Optional filesystem utilization thresholds, independent of capacity_gb.
+    pub disk_high_watermark_ratio: Option<f64>,
+    pub disk_low_watermark_ratio: Option<f64>,
+    #[config(default = 10u64)]
+    pub disk_check_interval_secs: u64,
 }
 
 /// Derived image-cache paths and limits used by runtime components.
@@ -188,6 +193,20 @@ impl ImageCacheGcConfig {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        match (self.disk_high_watermark_ratio, self.disk_low_watermark_ratio) {
+            (None, None) => {}
+            (Some(high), Some(low)) => {
+                validate_ratio("image.cache.gc.disk_high_watermark_ratio", high)?;
+                validate_ratio("image.cache.gc.disk_low_watermark_ratio", low)?;
+                if low >= high {
+                    bail!("image.cache.gc.disk_low_watermark_ratio must be below disk_high_watermark_ratio");
+                }
+            }
+            _ => bail!("image.cache.gc.disk_high_watermark_ratio and disk_low_watermark_ratio must be set together"),
+        }
+        if self.disk_check_interval_secs == 0 {
+            bail!("image.cache.gc.disk_check_interval_secs must be positive");
+        }
         validate_ratio(
             "image.cache.gc.high_watermark_ratio",
             self.high_watermark_ratio,
@@ -301,6 +320,23 @@ mod tests {
                 .remote_blocks_refill_size,
             262144
         );
+    }
+
+    #[test]
+    fn disk_watermarks_are_optional_and_paired() {
+        let mut gc = ImageCacheGcConfig::default();
+        assert!(gc.validate().is_ok());
+        assert!(gc.disk_high_watermark_ratio.is_none());
+        gc.disk_high_watermark_ratio = Some(0.75);
+        assert!(gc.validate().is_err());
+        for low in [0.0, 0.75, 1.0, f64::NAN] {
+            gc.disk_low_watermark_ratio = Some(low);
+            assert!(gc.validate().is_err());
+        }
+        gc.disk_low_watermark_ratio = Some(0.65);
+        assert!(gc.validate().is_ok());
+        gc.disk_check_interval_secs = 0;
+        assert!(gc.validate().is_err());
     }
 
     #[test]

@@ -12,6 +12,10 @@ These variables are consumed by the repository's Docker Compose and Kubernetes h
 
 ## Server
 
+Filesystem pressure GC is configured in [image.cache.gc](reference.md#imagecachegc)
+via the TOML file selected by `AENV_CONFIG_PATH`. The disk thresholds have no
+dedicated environment overrides.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AENV_API_KEY` | generated under `$AENV_HOME/secrets/api-key` | Optional API-key override. Runtime nodes also check `/run/secrets/api-key` before creating a managed key. Use one shared value or secret in multi-node deployments. |

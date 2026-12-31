@@ -783,6 +783,23 @@ impl UblkDaemonClient {
         Ok(())
     }
 
+    pub async fn reclaim_cache(
+        &self,
+        global_config: &Path,
+        expected_dev: u64,
+        target_bytes: u64,
+    ) -> Result<(usize, u64)> {
+        let request = DaemonRequest::ReclaimCache {
+            global_config: global_config.into(),
+            expected_dev,
+            target_bytes,
+        };
+        match self.call(request).await? {
+            DaemonResponse::CacheReclaimed { entries, bytes } => Ok((entries, bytes)),
+            response => bail!("unexpected cache reclaim response: {response:?}"),
+        }
+    }
+
     /// Query daemon capabilities.
     ///
     /// Returns a bitmask of feature flags (e.g., `UBLK_F_UPDATE_SIZE`).
@@ -854,6 +871,7 @@ impl UblkDaemonClient {
         let best_effort = matches!(
             request,
             DaemonRequest::GetFeatures
+                | DaemonRequest::ReclaimCache { .. }
                 | DaemonRequest::NotifySandboxReady { .. }
                 | DaemonRequest::StartPackRecording { .. }
                 | DaemonRequest::PackRecordingStatus { .. }
@@ -1660,6 +1678,22 @@ mod tests {
             .await
             .is_err());
         let listener = tokio::net::UnixListener::bind(&socket)?;
+        // An older daemon can close the connection on an unknown request.
+        // Pressure maintenance must not trigger device fail-stop handling.
+        let disconnect = async {
+            let (mut stream, _) = listener.accept().await?;
+            assert!(matches!(
+                recv_message::<DaemonRequest>(&mut stream).await?,
+                Some(DaemonRequest::ReclaimCache { .. })
+            ));
+            Ok::<_, anyhow::Error>(())
+        };
+        let (result, served) = tokio::join!(
+            client.reclaim_cache(Path::new("global"), 1, 4096),
+            disconnect
+        );
+        served?;
+        assert!(result.is_err());
         for response in [
             DaemonResponse::InvalidRequest {
                 message: "invalid size".into(),

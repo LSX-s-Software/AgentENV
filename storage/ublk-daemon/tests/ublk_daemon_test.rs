@@ -432,6 +432,17 @@ mod client_tests {
                 },
                 DaemonRequest::Shutdown => DaemonResponse::Ok,
                 DaemonRequest::GetFeatures => DaemonResponse::Features { flags: 0 },
+                DaemonRequest::ReclaimCache {
+                    target_bytes,
+                    expected_dev,
+                    ..
+                } => {
+                    assert_eq!(expected_dev, 42);
+                    DaemonResponse::CacheReclaimed {
+                        entries: 2,
+                        bytes: target_bytes,
+                    }
+                }
                 DaemonRequest::AcquireOverlaybd { .. } => DaemonResponse::DeviceAcquired {
                     dev_id: 99,
                     device_path: PathBuf::from("/dev/ublkb99"),
@@ -469,8 +480,16 @@ mod client_tests {
         client.delete(30).await.unwrap();
         client.snapshot_device(40, None, false).await.unwrap();
         client.flush_for_checkpoint(17).await.unwrap();
+        assert_eq!(
+            client
+                .reclaim_cache(Path::new("/global.json"), 42, 8192)
+                .await
+                .unwrap(),
+            (2, 8192)
+        );
         let requests = captured.lock().unwrap();
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
+        assert!(requests[4].contains("ReclaimCache"));
 
         assert!(requests[0].contains("CreateOverlaybd"));
         assert!(requests[0].contains("img.json"));

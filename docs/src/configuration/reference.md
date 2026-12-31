@@ -226,10 +226,29 @@ by the image cache.
 | `min_age_secs` | integer | `600` | Minimum time since last use before a source config is eligible for capacity eviction (the LRU floor) |
 | `high_watermark_ratio` | float | `0.95` | Begin capacity eviction once local commit bytes exceed `capacity_gb` × this ratio. Clamped to `(0, 1]` |
 | `low_watermark_ratio` | float | `0.70` | Evict down to `capacity_gb` × this ratio once the high watermark trips. Clamped to `(0, high_watermark_ratio]` |
+| `disk_high_watermark_ratio` | float | unset | Start pressure GC on a cache filesystem at or above this utilization |
+| `disk_low_watermark_ratio` | float | unset | Stop pressure GC when utilization falls to this ratio or lower |
+| `disk_check_interval_secs` | integer | `10` | Positive polling interval in seconds when both disk thresholds are configured |
 
-Capacity-driven eviction runs only when `[image.cache].capacity_gb` is set;
-otherwise the GC still reclaims unreachable commits but performs no watermark
-eviction.
+Set both disk ratios with `0 < low < high <= 1`, for example `0.65` and
+`0.75`. Pressure GC requires `enabled = true` and works with or without
+`capacity_gb`, heartbeats or a scheduler. The regular capacity and orphan
+sweep keeps its own interval. Pressure uses `1 - availableBytes / totalBytes`
+on each cache filesystem, so sandbox and snapshot writes on that filesystem
+can trigger reclamation even when the caches are below their budgets.
+
+Each check sweeps orphan image commits, asks the ublk daemon to reclaim
+remote blocks and memory blocks, then evicts eligible image configs by LRU
+if needed. The runtime measures available space again after each stage.
+Image pins, `min_age_secs` and `open_evict_idle_secs` still apply. Durable
+snapshots, volumes and sandbox files are outside the eviction set.
+With no eligible entries the runtime retries on the next check.
+Monitor `agentenv_cache_pressure_filesystems`, `agentenv_cache_pressure_passes_total`
+and `agentenv_cache_pressure_reclaimed_bytes_total`. Reclaimed bytes count
+logical cache data. The pass logs also include measured free space before
+and after eviction. Scheduler placement limits are configured separately.
+
+Omitting `[image.cache].capacity_gb` disables capacity-driven eviction only.
 
 ## `[image.cache.remote_blocks]`
 

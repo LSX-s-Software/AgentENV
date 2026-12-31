@@ -4645,3 +4645,32 @@ async fn test_failed_file_evict_all_releases_current_bytes() {
     assert_eq!(entry.total_cached_bytes(), 0);
     assert_eq!(backend.stats().bytes_used, 0);
 }
+
+#[tokio::test]
+async fn reclaim_below_capacity_preserves_active_handles_and_refills_idle_blocks() {
+    let tmp = tempdir().unwrap();
+    let mut options = test_options(tmp.path());
+    options.block_size = 4096;
+    options.open_evict_idle = Duration::from_secs(60);
+    let backend = FileCacheBackend::with_options(options).await.unwrap();
+    let payload = uniform_char_random_data(4096, 3);
+    let src = Arc::new(MockSource::new(payload.clone(), Duration::ZERO));
+    let open = backend.open_file("open", src.clone()).await.unwrap();
+    open.read_at(0, 4096).await.unwrap();
+    let closed = backend.open_file("closed", src.clone()).await.unwrap();
+    closed.read_at(0, 4096).await.unwrap();
+    drop(closed);
+    assert_eq!(backend.reclaim(8192).await, (1, 4096));
+    assert_eq!(backend.file_stats("open").unwrap().bytes_used, 4096);
+    backend
+        .get_cache_entry(&super::cache_key_digest("open"))
+        .unwrap()
+        .last_access_nanos
+        .store(0, Ordering::Relaxed);
+    assert_eq!(backend.reclaim(4096).await, (1, 4096));
+    assert_eq!(
+        open.read_at(0, 4096).await.unwrap().as_ref(),
+        payload.as_slice()
+    );
+    assert_eq!(src.read_calls(), 3);
+}

@@ -1,3 +1,4 @@
+mod disk_gc;
 mod launch_plan;
 mod metrics;
 mod persistence;

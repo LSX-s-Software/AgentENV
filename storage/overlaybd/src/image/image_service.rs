@@ -247,6 +247,15 @@ impl ImageService {
             .await
     }
 
+    /// Load existing cache entries through their normal owner, including after
+    /// a daemon restart before the first remote image has been opened.
+    pub async fn reclaim_cache(&self, target_bytes: u64) -> Result<(usize, u64)> {
+        let Some(cache) = &self.remote_runtime().await?.file_cache else {
+            return Ok((0, 0));
+        };
+        Ok(cache.reclaim(target_bytes).await)
+    }
+
     pub fn global_config(&self) -> &GlobalConfig {
         &self.inner.global_config
     }

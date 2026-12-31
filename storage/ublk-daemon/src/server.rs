@@ -857,6 +857,24 @@ async fn handle_connection(
             handle_flush_for_checkpoint(&devices, &image_service_cache, dev_id).await
         }
         DaemonRequest::GetFeatures => handle_get_features(&pool_state),
+        DaemonRequest::ReclaimCache {
+            global_config,
+            expected_dev,
+            target_bytes,
+        } => {
+            async {
+                use std::os::unix::fs::MetadataExt;
+                let service = image_service_cache.get_or_create(&global_config).await?;
+                let path = &service.global_config().cache_config.cache_dir;
+                anyhow::ensure!(
+                    tokio::fs::metadata(path).await?.dev() == expected_dev,
+                    "cache filesystem changed"
+                );
+                let (entries, bytes) = service.reclaim_cache(target_bytes).await?;
+                Ok(DaemonResponse::CacheReclaimed { entries, bytes })
+            }
+            .await
+        }
         DaemonRequest::NotifySandboxReady { device_key } => {
             tracing::info!(
                 device_key,

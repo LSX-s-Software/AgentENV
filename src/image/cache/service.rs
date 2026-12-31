@@ -86,8 +86,8 @@ pub(crate) struct ImageCacheService {
     pub(super) config_dir: PathBuf,
     qemu_dir: PathBuf,
     staging_dir: PathBuf,
-    gc_watermark: Option<(u64, u64)>,
-    gc_min_age: Duration,
+    pub(super) gc_watermark: Option<(u64, u64)>,
+    pub(super) gc_min_age: Duration,
     initialized: OnceCell<()>,
     state: Arc<StdMutex<ImageCacheState>>,
     owner_pins: StdMutex<HashMap<RuntimeImageOwner, RuntimeImagePin>>,
@@ -1698,6 +1698,29 @@ mod tests {
         let (collected, _, _) = service.run_maintenance(None, Duration::ZERO).await.unwrap();
         assert_eq!(collected, 1);
         assert!(!orphan_commit.exists());
+    }
+
+    #[tokio::test]
+    async fn pressure_reclaim_respects_device_age_and_pins_without_capacity_limit() -> Result<()> {
+        let temp = TempDir::new()?;
+        let mut service =
+            ImageCacheService::new(test_layout(&temp), None, Duration::from_secs(600));
+        let commit = write_commit(&service, "sha256:hard", b"hard-commit");
+        let cfg = service.config_dir.join("base-image.json");
+        write_cached_pair(&cfg, "", json!([file_lower(&commit, "sha256:hard", 11)]));
+        let dev = crate::filesystem::Space::read(&commit)?.dev;
+        service.ensure_initialized().await?;
+        assert_eq!(service.reclaim_on(dev, 11).await?, (0, 0));
+        service.gc_min_age = Duration::ZERO;
+        assert!(service.reclaim_on(dev ^ 1, 11).await.is_err());
+        assert_eq!(service.reclaim_on(dev, 0).await?, (0, 0));
+        let pin = ImageCacheState::try_pin(&service.state, &["sha256-hard".into()]).unwrap();
+        assert_eq!(service.reclaim_on(dev, 11).await?, (0, 0));
+        assert!(commit.exists() && cfg.exists());
+        drop(pin);
+        assert_eq!(service.reclaim_on(dev, 11).await?, (1, 11));
+        assert!(!commit.exists() && !cfg.exists());
+        Ok(())
     }
 
     #[tokio::test]

@@ -501,6 +501,19 @@ impl UblkDeviceManager {
         result.with_context(|| format!("flush overlaybd device {dev_id} for checkpoint"))
     }
 
+    pub(crate) async fn reclaim_cache(
+        global_config: &Path,
+        expected_dev: u64,
+        target_bytes: u64,
+    ) -> Result<(usize, u64)> {
+        GLOBAL_MANAGER
+            .get()
+            .context("ublk manager is not initialized")?
+            .require_client()?
+            .reclaim_cache(global_config, expected_dev, target_bytes)
+            .await
+    }
+
     pub async fn check_health() -> Result<()> {
         GLOBAL_MANAGER
             .get()

@@ -2678,6 +2678,13 @@ where
 
         let this = Arc::downgrade(&this);
         runtime_handle.spawn(async move {
+            let config = ConfigManager::global_config();
+            let mut pressure = super::disk_gc::DiskGc::new(config);
+            let mut check = pressure.as_ref().map(|gc| {
+                let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + gc.interval, gc.interval);
+                timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                timer
+            });
             let mut ticker = tokio::time::interval(interval);
             ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
             info!(interval = ?interval, "local image maintenance task started");
@@ -2689,6 +2696,17 @@ where
                         if changed.is_err() || *shutdown_rx.borrow() {
                             debug!("local image maintenance task stopping because orchestrator is shutting down");
                             break;
+                        }
+                    }
+                    _ = async {
+                        match &mut check {
+                            Some(timer) => { timer.tick().await; }
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let Some(this) = this.upgrade() else { break };
+                        if let Some(gc) = &mut pressure {
+                            gc.check(config, &this.image_cache).await;
                         }
                     }
                     _ = ticker.tick() => {

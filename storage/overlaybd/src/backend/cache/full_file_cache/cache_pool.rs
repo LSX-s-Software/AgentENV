@@ -961,6 +961,19 @@ impl FileCacheBackend {
     }
 
     async fn eviction_inner_for(state: &Arc<BackendState>, options: &FileCacheBackendOptions) {
+        Self::evict_for(state, options, 0).await;
+    }
+
+    /// Reuse both normal eviction tiers even below the cache capacity limit.
+    pub(crate) async fn reclaim(&self, target_bytes: u64) -> (usize, u64) {
+        Self::evict_for(&self.state, &self.options, target_bytes).await
+    }
+
+    async fn evict_for(
+        state: &Arc<BackendState>,
+        options: &FileCacheBackendOptions,
+        target_bytes: u64,
+    ) -> (usize, u64) {
         let disk = Self::capture_disk_pressure(options);
         let (disk_target, mmap_target, current_bytes, mmap_bytes) = {
             let _pressure_guard = state.pressure_lock.lock();
@@ -976,6 +989,8 @@ impl FileCacheBackend {
                 mmap_bytes,
             )
         };
+        let disk_target = disk_target.max(target_bytes);
+        let mut reclaimed = (0, 0);
         let mut disk_remaining = disk_target;
         let mut mmap_remaining = mmap_target;
 
@@ -1028,6 +1043,10 @@ impl FileCacheBackend {
                 }
             }
 
+            reclaimed = (
+                evicted_entries + cleared_open_entries,
+                evicted_disk_bytes.saturating_add(cleared_open_disk_bytes),
+            );
             // Report after both tiers, including passes that only cleared open
             // entries. Skip passes with no progress to avoid periodic log spam.
             if evicted_entries > 0 || cleared_open_entries > 0 {
@@ -1069,6 +1088,7 @@ impl FileCacheBackend {
         let final_disk = Self::capture_disk_pressure(options);
         let _pressure_guard = state.pressure_lock.lock();
         Self::publish_pressure_locked(state, final_disk);
+        reclaimed
     }
 
     pub(crate) async fn eviction_inner(&self) {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,19 +10,32 @@ use super::state::ImageCacheState;
 use crate::image::commit_index::{self, CommitIndex, OVERLAYBD_COMMIT_FILE, QCOW2_CACHE_FILE};
 
 impl ImageCacheState {
-    pub(super) fn plan_capacity_eviction(
-        &self,
-        high_watermark_bytes: u64,
-        low_watermark_bytes: u64,
-        evictable_before: u64,
-    ) -> Vec<(String, u64)> {
+    fn capacity_reclaim_bytes(&self, high: u64, low: u64) -> u64 {
         let live_bytes: u64 = self
             .commits
             .values()
             .filter(|e| !e.is_deleting() && (!e.config_refs.is_empty() || e.pins > 0))
             .filter_map(|e| e.size)
             .sum();
-        if live_bytes <= high_watermark_bytes {
+        if live_bytes > high {
+            live_bytes.saturating_sub(low)
+        } else {
+            0
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn plan_capacity_eviction(
+        &self,
+        high: u64,
+        low: u64,
+        cutoff: u64,
+    ) -> Vec<(String, u64)> {
+        self.plan_eviction(self.capacity_reclaim_bytes(high, low), cutoff)
+    }
+
+    fn plan_eviction(&self, target_bytes: u64, evictable_before: u64) -> Vec<(String, u64)> {
+        if target_bytes == 0 {
             return Vec::new();
         }
 
@@ -38,7 +52,7 @@ impl ImageCacheState {
         let mut candidates = Vec::new();
 
         for (last_used, filename) in evictable {
-            if live_bytes.saturating_sub(estimated_freed_bytes) <= low_watermark_bytes {
+            if estimated_freed_bytes >= target_bytes {
                 break;
             }
             if let Some(cfg) = self.configs.get(&filename) {
@@ -90,14 +104,7 @@ impl ImageCacheService {
         watermark: Option<(u64, u64)>,
         min_age: Duration,
     ) -> Result<(usize, u64, usize)> {
-        self.ensure_initialized().await?;
-
-        if let Some((high, low)) = watermark {
-            let cutoff = unix_now_secs().saturating_sub(min_age.as_secs());
-            let candidates = self.lock_state().plan_capacity_eviction(high, low, cutoff);
-            self.evict_source_configs(&candidates, cutoff).await;
-        }
-        let (collected, freed_bytes) = self.sweep_unreferenced_commits().await;
+        let (collected, freed_bytes) = self.reclaim(watermark, min_age, None, 0).await?;
         let retained = self
             .lock_state()
             .commits
@@ -107,7 +114,46 @@ impl ImageCacheService {
         Ok((collected, freed_bytes, retained))
     }
 
-    async fn evict_source_configs(&self, candidates: &[(String, u64)], evictable_before: u64) {
+    /// A zero pressure target sweeps only orphan commits before block eviction.
+    pub(crate) async fn reclaim_on(&self, dev: u64, target: u64) -> Result<(usize, u64)> {
+        let capacity = if target == 0 { None } else { self.gc_watermark };
+        self.reclaim(capacity, self.gc_min_age, Some(dev), target)
+            .await
+    }
+
+    async fn reclaim(
+        &self,
+        watermark: Option<(u64, u64)>,
+        min_age: Duration,
+        dev: Option<u64>,
+        target: u64,
+    ) -> Result<(usize, u64)> {
+        self.ensure_initialized().await?;
+        if let Some(expected) = dev {
+            anyhow::ensure!(
+                tokio::fs::metadata(&self.commit_store).await?.dev() == expected,
+                "commit filesystem changed"
+            );
+        }
+        if watermark.is_some() || target > 0 {
+            let cutoff = unix_now_secs().saturating_sub(min_age.as_secs());
+            let candidates = {
+                let state = self.lock_state();
+                let capacity =
+                    watermark.map_or(0, |(high, low)| state.capacity_reclaim_bytes(high, low));
+                state.plan_eviction(target.max(capacity), cutoff)
+            };
+            self.evict_source_configs(&candidates, cutoff, dev).await;
+        }
+        Ok(self.sweep_unreferenced_commits(dev).await)
+    }
+
+    async fn evict_source_configs(
+        &self,
+        candidates: &[(String, u64)],
+        evictable_before: u64,
+        dev: Option<u64>,
+    ) {
         for (filename, expected_last_used) in candidates {
             let Ok(_lock) = self.config_mutex(filename).try_lock_owned() else {
                 continue;
@@ -118,6 +164,20 @@ impl ImageCacheService {
                 continue;
             }
             let config_path = self.config_path(filename);
+            let sidecar = config_path.with_extension("metadata.json");
+            if let Some(expected) = dev {
+                if !tokio::fs::symlink_metadata(&config_path)
+                    .await
+                    .is_ok_and(|m| m.is_file() && m.dev() == expected)
+                {
+                    continue;
+                }
+                match tokio::fs::symlink_metadata(&sidecar).await {
+                    Ok(m) if m.is_file() && m.dev() == expected => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => continue,
+                }
+            }
             if let Err(error) = tokio::fs::remove_file(&config_path).await {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     warn!(config = %config_path.display(), error = %error, "failed to evict source image config");
@@ -125,11 +185,11 @@ impl ImageCacheService {
                 }
             }
             self.lock_state().unroot_config(filename);
-            let _ = tokio::fs::remove_file(config_path.with_extension("metadata.json")).await;
+            let _ = tokio::fs::remove_file(sidecar).await;
         }
     }
 
-    async fn sweep_unreferenced_commits(&self) -> (usize, u64) {
+    async fn sweep_unreferenced_commits(&self, dev: Option<u64>) -> (usize, u64) {
         let candidates = self.lock_state().collectable_commits();
         let mut collected = 0usize;
         let mut freed_bytes = 0u64;
@@ -140,7 +200,7 @@ impl ImageCacheService {
             };
             let dir = self.commit_store.join(&slug);
             match tokio::fs::symlink_metadata(&dir).await {
-                Ok(meta) if meta.file_type().is_dir() => {}
+                Ok(meta) if meta.file_type().is_dir() && dev.is_none_or(|d| d == meta.dev()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     self.lock_state().complete_delete(&slug);
                     continue;
@@ -172,7 +232,13 @@ impl ImageCacheService {
                     self.lock_state().complete_delete(&slug);
                     continue;
                 }
-                (Ok(meta), Some(sz)) if meta.file_type().is_file() && meta.len() == sz => sz,
+                (Ok(meta), Some(sz))
+                    if meta.file_type().is_file()
+                        && meta.len() == sz
+                        && dev.is_none_or(|d| d == meta.dev()) =>
+                {
+                    sz
+                }
                 (Ok(_), _) => {
                     debug!(slug = %slug, "skipping unverifiable image cache commit during GC");
                     self.lock_state().abort_delete(&slug);
@@ -204,6 +270,10 @@ impl ImageCacheService {
             }
         }
 
+        // Indexes may be on a separate mount. Leave them to scheduled maintenance.
+        if dev.is_some() {
+            return (collected, freed_bytes);
+        }
         match self.reclaim_stale_indexes().await {
             Ok(n) if n > 0 => {
                 info!(
