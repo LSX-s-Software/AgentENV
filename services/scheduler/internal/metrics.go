@@ -37,6 +37,10 @@ var (
 		},
 		[]string{"strategy"},
 	)
+	schedulerDiskPressureNodes = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "agentenv_scheduler_disk_pressure_nodes",
+		Help: "Observed nodes excluded from new placements by filesystem pressure.",
+	})
 	schedulerObservedNodes = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "agentenv_scheduler_observed_nodes",

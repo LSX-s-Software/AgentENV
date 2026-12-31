@@ -63,6 +63,9 @@ type ServiceOption func(*Service)
 func WithNodeResourceLimit(limit *config.NodeResourceLimit) ServiceOption {
 	return func(s *Service) {
 		s.resourceLimit = limit
+		if limit != nil && limit.MaxDiskUsedPercent != nil && limit.ResumeDiskUsedPercent != nil {
+			s.nodes.setDiskPolicy(diskPolicy{high: *limit.MaxDiskUsedPercent, low: *limit.ResumeDiskUsedPercent, logger: s.logger})
+		}
 	}
 }
 
@@ -424,7 +427,17 @@ func (s *Service) RunObservedNodesMetrics(ctx context.Context, interval time.Dur
 }
 
 func (s *Service) refreshObservedNodesMetrics(now time.Time) {
-	recordObservedNodes(s.nodes.ListObserved("", now))
+	nodes := s.nodes.ListObserved("", now)
+	recordObservedNodes(nodes)
+	if s.resourceLimit != nil && s.resourceLimit.MaxDiskUsedPercent != nil {
+		count := 0
+		for _, node := range nodes {
+			if sample := s.nodes.SchedulingSnapshot(node.NodeId); sample != nil && sample.DiskPressure {
+				count++
+			}
+		}
+		schedulerDiskPressureNodes.Set(float64(count))
+	}
 }
 
 func (s *Service) ListObservedNodes(_ context.Context, req *schedulerv1.ListObservedNodesRequest) (*schedulerv1.ListObservedNodesResponse, error) {

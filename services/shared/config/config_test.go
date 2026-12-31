@@ -1084,3 +1084,20 @@ func TestDNSConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskThresholds(t *testing.T) {
+	low, high, zero, over := uint32(70), uint32(80), uint32(0), uint32(101)
+	for _, tc := range []struct {
+		max, resume *uint32
+		valid       bool
+	}{
+		{nil, nil, true}, {&high, &low, true}, {&high, nil, false}, {nil, &low, false},
+		{&low, &high, false}, {&low, &low, false}, {&high, &zero, false}, {&over, &low, false},
+	} {
+		cfg := defaultConfig("scheduler")
+		cfg.Scheduler.NodeResourceLimit = &NodeResourceLimit{MaxDiskUsedPercent: tc.max, ResumeDiskUsedPercent: tc.resume}
+		if err := cfg.Validate(); (err == nil) != tc.valid {
+			t.Fatalf("thresholds %+v: %v", tc, err)
+		}
+	}
+}

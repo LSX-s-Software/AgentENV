@@ -27,6 +27,9 @@ func FilterByResourceLimit(nodes []RichNode, limit *config.NodeResourceLimit) []
 
 func withinLimit(n RichNode, limit *config.NodeResourceLimit) bool {
 	s := n.Snapshot
+	if limit.MaxDiskUsedPercent != nil && s.DiskPressure {
+		return false
+	}
 
 	if limit.MaxSandboxCount != nil && s.SandboxCount > *limit.MaxSandboxCount {
 		return false

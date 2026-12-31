@@ -289,7 +289,7 @@ Affinity is disabled when `affinity_label_keys` is omitted or empty.
 
 Nodes that have not yet sent a heartbeat (no snapshot available) are always kept in the candidate list, since there are no metrics to evaluate.
 
-All fields are optional. Omitting a field (or setting the whole block to `null`) disables that particular check.
+All checks are optional. Set the two disk thresholds together or omit both. A `null` block disables all checks.
 
 | Field | Type | Description |
 |---|---|---|
@@ -299,6 +299,19 @@ All fields are optional. Omitting a field (or setting the whole block to `null`)
 | `max_cpu_allocated_percent` | uint32 | Maximum allocated-CPU-to-physical-CPU ratio; can exceed 100 when overcommit is allowed |
 | `max_memory_used_percent` | uint32 | Maximum observed memory usage (0–100) |
 | `max_memory_allocated_percent` | uint32 | Maximum allocated-memory-to-physical-memory ratio; can exceed 100 when overcommit is allowed |
+| `max_disk_used_percent` | uint32 | Exclude a node when any AgentENV data filesystem reaches this usage (up to 100) |
+| `resume_disk_used_percent` | uint32 | Restore placement when each affected filesystem falls to this level or lower (positive and below the maximum) |
+
+For example, set the maximum to 80 and resume to 70. Usage is
+`100 × (totalBytes - availableBytes) / totalBytes`. Only filesystems marked
+`backsAgentenvData` count. Missing, out-of-order or expired samples cannot
+clear known pressure. Keep node clocks synchronized within `report_ttl`.
+Older runtimes without these fields keep their previous eligibility. After a
+leader or runtime instance change the first fresh sample initializes state
+using the maximum threshold, so a node between thresholds may be readmitted.
+The rule covers affinity fallback and leaves existing bindings and cleanup
+available. Monitor `agentenv_scheduler_disk_pressure_nodes` and the scheduler
+transition logs for affected mounts.
 
 Example:
 

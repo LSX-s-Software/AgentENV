@@ -64,6 +64,8 @@ type SchedulerDiscoveryConfig struct {
 // because allocated resources reflect the sum of all sandbox reservations,
 // which may overcommit the physical capacity of the node.
 type NodeResourceLimit struct {
+	MaxDiskUsedPercent        *uint32 `json:"max_disk_used_percent"`
+	ResumeDiskUsedPercent     *uint32 `json:"resume_disk_used_percent"`
 	MaxSandboxCount           *uint32 `json:"max_sandbox_count"`
 	MaxSandboxStartingCount   *uint32 `json:"max_sandbox_starting_count"`
 	MaxCPUUsedPercent         *uint32 `json:"max_cpu_used_percent"`
@@ -700,6 +702,11 @@ func (c Config) validate(schedulerQueryOnly bool) error {
 		}
 		if c.Scheduler.MetricsListenAddr == "" {
 			return errors.New("scheduler.metrics_listen_addr is required")
+		}
+		if l := c.Scheduler.NodeResourceLimit; l != nil && (l.MaxDiskUsedPercent != nil || l.ResumeDiskUsedPercent != nil) {
+			if l.MaxDiskUsedPercent == nil || l.ResumeDiskUsedPercent == nil || *l.ResumeDiskUsedPercent == 0 || *l.ResumeDiskUsedPercent >= *l.MaxDiskUsedPercent || *l.MaxDiskUsedPercent > 100 {
+				return errors.New("scheduler.node_resource_limit requires 0 < resume_disk_used_percent < max_disk_used_percent <= 100")
+			}
 		}
 		if c.Scheduler.ReportTTL <= 0 {
 			return errors.New("scheduler.report_ttl must be greater than zero")

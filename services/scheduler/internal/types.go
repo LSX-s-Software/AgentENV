@@ -15,10 +15,10 @@ type RichNode struct {
 }
 
 // SchedulingSnapshot holds the resource counters from a node's latest
-// NodeSnapshot. Each field has the meaning of the NodeSnapshot field with the
-// same name. Schedule copies one for every node on each call, so it leaves out
-// the report fields that placement does not read, such as disk metrics.
+// NodeSnapshot. Schedule copies one per candidate, so the registry folds
+// per-filesystem hysteresis into a single flag on report ingestion.
 type SchedulingSnapshot struct {
+	DiskPressure               bool
 	AllocatedCpu               uint32
 	AllocatedMemoryBytes       uint64
 	CpuPercent                 uint32

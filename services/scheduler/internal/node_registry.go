@@ -20,6 +20,7 @@ import (
 type nodeFilter func(nodeID string, observed bool) bool
 
 type NodeRegistry interface {
+	setDiskPolicy(diskPolicy)
 	Snapshot(allowLingering bool) []Node
 	SchedulingCandidates(requiredLabels map[string]string) []Node
 	RandomHealthyNode(now time.Time, allowDraining bool, eligible nodeFilter) (Node, bool)
@@ -61,6 +62,7 @@ var (
 )
 
 type observedNodeRecord struct {
+	disk        diskPressure
 	node        *schedulerv1.ObservedNode
 	p2pEndpoint *schedulerv1.P2PEndpoint
 	reportTTL   time.Duration
@@ -83,6 +85,7 @@ type observedNodeRecord struct {
 }
 
 type AtomicNodeRegistry struct {
+	diskPolicy       diskPolicy
 	mu               sync.RWMutex
 	nodesByID        map[string]Node
 	labelsByID       map[string]map[string]string
@@ -284,6 +287,12 @@ func (r *AtomicNodeRegistry) SetWithLabels(active, lingering []Node, nodeLabels 
 	}
 }
 
+func (r *AtomicNodeRegistry) setDiskPolicy(policy diskPolicy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.diskPolicy = policy
+}
+
 func (r *AtomicNodeRegistry) Heartbeat(req *schedulerv1.HeartbeatRequest, now time.Time) (Node, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -371,6 +380,7 @@ func (r *AtomicNodeRegistry) heartbeatLocked(req *schedulerv1.HeartbeatRequest, 
 		record.statusChangedAtMs = nowMs
 	}
 	if existed && prev.node.GetServiceInstanceId() == req.GetServiceInstanceId() {
+		record.disk = prev.disk
 		record.change, record.syncToken = prev.change, prev.syncToken
 		// Keep accepting metrics and rosters. Only a sample taken after
 		// the node received the latest write's token can replace its status.
@@ -394,6 +404,9 @@ func (r *AtomicNodeRegistry) heartbeatLocked(req *schedulerv1.HeartbeatRequest, 
 		record.statusChangedAtMs = nowMs
 	}
 
+	// Use the original sample time. The snapshot's zero timestamp may
+	// have been filled in above for legacy consumers.
+	record.disk = r.diskPolicy.observe(record.disk, req, now, r.observedTTL)
 	clusterID := req.GetClusterId()
 	cpuConfigChanged := machineInfo.GetCpuConfigJson() != prevCPU
 	if !existed || cpuConfigChanged || prev.node.GetClusterId() != clusterID {
@@ -620,6 +633,7 @@ func (r *AtomicNodeRegistry) SchedulingSnapshot(nodeID string) *SchedulingSnapsh
 		return nil
 	}
 	return &SchedulingSnapshot{
+		DiskPressure:               len(record.disk.blocked) != 0,
 		AllocatedCpu:               snapshot.GetAllocatedCpu(),
 		AllocatedMemoryBytes:       snapshot.GetAllocatedMemoryBytes(),
 		CpuPercent:                 snapshot.GetCpuPercent(),
