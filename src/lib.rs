@@ -3,6 +3,7 @@ pub mod api_key;
 pub mod cfg;
 mod deps;
 mod digest;
+mod filesystem;
 pub mod identity;
 pub mod image;
 pub mod layer;

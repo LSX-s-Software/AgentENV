@@ -43,14 +43,18 @@ type nodeListMachineInfo struct {
 }
 
 type nodeListDiskMetrics struct {
-	MountPoint     string `json:"mountPoint"`
-	Device         string `json:"device"`
-	FilesystemType string `json:"filesystemType"`
-	UsedBytes      uint64 `json:"usedBytes"`
-	TotalBytes     uint64 `json:"totalBytes"`
+	MountPoint        string  `json:"mountPoint"`
+	Device            string  `json:"device"`
+	FilesystemType    string  `json:"filesystemType"`
+	UsedBytes         uint64  `json:"usedBytes"`
+	TotalBytes        uint64  `json:"totalBytes"`
+	AvailableBytes    *uint64 `json:"availableBytes,omitempty"`
+	FilesystemID      string  `json:"filesystemId,omitempty"`
+	BacksAgentenvData bool    `json:"backsAgentenvData,omitempty"`
 }
 
 type nodeListMetrics struct {
+	ReportedAtUnixMs           int64                 `json:"reportedAtUnixMs,omitempty"`
 	AllocatedCPU               uint32                `json:"allocatedCPU"`
 	AllocatedMemoryBytes       uint64                `json:"allocatedMemoryBytes"`
 	CPUPercent                 uint32                `json:"cpuPercent"`
@@ -125,11 +129,14 @@ func (s *Server) handleNodeList(w http.ResponseWriter, r *http.Request, routingC
 		disks := make([]nodeListDiskMetrics, 0, len(snapshot.GetDisks()))
 		for _, disk := range snapshot.GetDisks() {
 			disks = append(disks, nodeListDiskMetrics{
-				MountPoint:     disk.GetMountPoint(),
-				Device:         disk.GetDevice(),
-				FilesystemType: disk.GetFilesystemType(),
-				UsedBytes:      disk.GetUsedBytes(),
-				TotalBytes:     disk.GetTotalBytes(),
+				MountPoint:        disk.GetMountPoint(),
+				Device:            disk.GetDevice(),
+				FilesystemType:    disk.GetFilesystemType(),
+				UsedBytes:         disk.GetUsedBytes(),
+				TotalBytes:        disk.GetTotalBytes(),
+				AvailableBytes:    disk.AvailableBytes,
+				FilesystemID:      disk.GetFilesystemId(),
+				BacksAgentenvData: disk.GetBacksAgentenvData(),
 			})
 		}
 
@@ -149,6 +156,7 @@ func (s *Server) handleNodeList(w http.ResponseWriter, r *http.Request, routingC
 			StatusChangedAt: statusChangedAt,
 			SandboxCount:    snapshot.GetSandboxCount(),
 			Metrics: nodeListMetrics{
+				ReportedAtUnixMs:           snapshot.GetReportedAtUnixMs(),
 				AllocatedCPU:               snapshot.GetAllocatedCpu(),
 				AllocatedMemoryBytes:       snapshot.GetAllocatedMemoryBytes(),
 				CPUPercent:                 snapshot.GetCpuPercent(),

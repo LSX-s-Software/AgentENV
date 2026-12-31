@@ -108,6 +108,12 @@ message DiskMetric {
   string filesystem_type = 3;
   uint64 used_bytes = 4;
   uint64 total_bytes = 5;
+  // Only filesystems backing node data participate in placement limits.
+  bool backs_agentenv_data = 6;
+  // Unprivileged space (f_bavail), distinct from total_bytes - used_bytes.
+  optional uint64 available_bytes = 7;
+  // Opaque filesystem identity scoped to the reporting runtime instance.
+  string filesystem_id = 8;
 }
 
 // NodeStatus describes the effective state of a node as derived by the

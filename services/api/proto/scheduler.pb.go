@@ -840,8 +840,14 @@ type DiskMetric struct {
 	FilesystemType string                 `protobuf:"bytes,3,opt,name=filesystem_type,json=filesystemType,proto3" json:"filesystem_type,omitempty"`
 	UsedBytes      uint64                 `protobuf:"varint,4,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`
 	TotalBytes     uint64                 `protobuf:"varint,5,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Only filesystems backing node data participate in placement limits.
+	BacksAgentenvData bool `protobuf:"varint,6,opt,name=backs_agentenv_data,json=backsAgentenvData,proto3" json:"backs_agentenv_data,omitempty"`
+	// Unprivileged space (f_bavail), distinct from total_bytes - used_bytes.
+	AvailableBytes *uint64 `protobuf:"varint,7,opt,name=available_bytes,json=availableBytes,proto3,oneof" json:"available_bytes,omitempty"`
+	// Opaque filesystem identity scoped to the reporting runtime instance.
+	FilesystemId  string `protobuf:"bytes,8,opt,name=filesystem_id,json=filesystemId,proto3" json:"filesystem_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DiskMetric) Reset() {
@@ -907,6 +913,27 @@ func (x *DiskMetric) GetTotalBytes() uint64 {
 		return x.TotalBytes
 	}
 	return 0
+}
+
+func (x *DiskMetric) GetBacksAgentenvData() bool {
+	if x != nil {
+		return x.BacksAgentenvData
+	}
+	return false
+}
+
+func (x *DiskMetric) GetAvailableBytes() uint64 {
+	if x != nil && x.AvailableBytes != nil {
+		return *x.AvailableBytes
+	}
+	return 0
+}
+
+func (x *DiskMetric) GetFilesystemId() string {
+	if x != nil {
+		return x.FilesystemId
+	}
+	return ""
 }
 
 type NodeSnapshot struct {
@@ -2589,7 +2616,7 @@ const file_api_proto_scheduler_proto_rawDesc = "" +
 	"\tcpu_model\x18\x02 \x01(\tR\bcpuModel\x12$\n" +
 	"\x0ecpu_model_name\x18\x03 \x01(\tR\fcpuModelName\x12)\n" +
 	"\x10cpu_architecture\x18\x04 \x01(\tR\x0fcpuArchitecture\x12&\n" +
-	"\x0fcpu_config_json\x18\x05 \x01(\tR\rcpuConfigJson\"\xae\x01\n" +
+	"\x0fcpu_config_json\x18\x05 \x01(\tR\rcpuConfigJson\"\xc5\x02\n" +
 	"\n" +
 	"DiskMetric\x12\x1f\n" +
 	"\vmount_point\x18\x01 \x01(\tR\n" +
@@ -2599,7 +2626,11 @@ const file_api_proto_scheduler_proto_rawDesc = "" +
 	"\n" +
 	"used_bytes\x18\x04 \x01(\x04R\tusedBytes\x12\x1f\n" +
 	"\vtotal_bytes\x18\x05 \x01(\x04R\n" +
-	"totalBytes\"\x9c\x06\n" +
+	"totalBytes\x12.\n" +
+	"\x13backs_agentenv_data\x18\x06 \x01(\bR\x11backsAgentenvData\x12,\n" +
+	"\x0favailable_bytes\x18\a \x01(\x04H\x00R\x0eavailableBytes\x88\x01\x01\x12#\n" +
+	"\rfilesystem_id\x18\b \x01(\tR\ffilesystemIdB\x12\n" +
+	"\x10_available_bytes\"\x9c\x06\n" +
 	"\fNodeSnapshot\x120\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x18.scheduler.v1.NodeStatusR\x06status\x12#\n" +
 	"\rallocated_cpu\x18\x02 \x01(\rR\fallocatedCpu\x124\n" +
@@ -2889,6 +2920,7 @@ func file_api_proto_scheduler_proto_init() {
 		(*ScheduleRequestHint_NewColdSandbox)(nil),
 		(*ScheduleRequestHint_NewSandbox)(nil),
 	}
+	file_api_proto_scheduler_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

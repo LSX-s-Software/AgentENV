@@ -16,6 +16,7 @@ pub struct MachineInfo {
 /// latest sampled host snapshot.
 #[derive(Clone, Debug)]
 pub struct NodeMetricsSnapshot {
+    pub reported_at_unix_ms: i64,
     pub allocated_cpu: u32,
     pub allocated_memory_bytes: u64,
     pub cpu_percent: u32,

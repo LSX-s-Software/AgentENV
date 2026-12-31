@@ -61,7 +61,8 @@ const adminNodeFixture = `[{
     "memoryTotalBytes": 34359738368,
     "pausedAllocatedCPU": 2,
     "pausedAllocatedMemoryBytes": 4294967296,
-    "disks": [{"mountPoint": "/", "device": "/dev/ublkb0", "filesystemType": "ext4", "usedBytes": 1024, "totalBytes": 4096}]
+    "reportedAtUnixMs": 1735689600124,
+    "disks": [{"availableBytes": 0, "filesystemId": "42", "backsAgentenvData": true, "mountPoint": "/", "device": "/dev/ublkb0", "filesystemType": "ext4", "usedBytes": 1024, "totalBytes": 4096}]
   }
 }]`
 
@@ -94,6 +95,10 @@ func TestAdminSnapshotFetcherAssemblesHeartbeatShape(t *testing.T) {
 	}
 	if len(snap.GetDisks()) != 1 || snap.GetDisks()[0].GetDevice() != "/dev/ublkb0" {
 		t.Fatalf("disk mapping wrong: %+v", snap.GetDisks())
+	}
+	d := snap.Disks[0]
+	if snap.ReportedAtUnixMs != 1735689600124 || d.AvailableBytes == nil || *d.AvailableBytes != 0 || d.FilesystemId != "42" || !d.BacksAgentenvData {
+		t.Fatalf("filesystem sample lost on pull: %v", snap)
 	}
 	// Pulls carry observations only: the roster is never mapped (#341
 	// review, yingdi-shan).

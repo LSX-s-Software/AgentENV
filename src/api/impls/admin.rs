@@ -56,19 +56,23 @@ impl From<MachineInfo> for models::MachineInfo {
 
 impl From<DiskMetric> for models::DiskMetrics {
     fn from(disk: DiskMetric) -> Self {
-        models::DiskMetrics::new(
+        let mut out = models::DiskMetrics::new(
             disk.mount_point,
             disk.device,
             disk.filesystem_type,
             disk.used_bytes,
             disk.total_bytes,
-        )
+        );
+        out.backs_agentenv_data = Some(disk.backs_agentenv_data);
+        out.available_bytes = Some(disk.available_bytes);
+        out.filesystem_id = Some(disk.filesystem_id);
+        out
     }
 }
 
 impl From<NodeMetricsSnapshot> for models::NodeMetrics {
     fn from(metrics: NodeMetricsSnapshot) -> Self {
-        models::NodeMetrics::new(
+        let mut out = models::NodeMetrics::new(
             metrics.allocated_cpu,
             metrics.cpu_percent,
             metrics.cpu_count,
@@ -82,7 +86,9 @@ impl From<NodeMetricsSnapshot> for models::NodeMetrics {
                 .collect(),
             metrics.paused_allocated_cpu,
             metrics.paused_allocated_memory_bytes,
-        )
+        );
+        out.reported_at_unix_ms = Some(metrics.reported_at_unix_ms);
+        out
     }
 }
 

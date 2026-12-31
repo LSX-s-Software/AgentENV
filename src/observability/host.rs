@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use crate::cfg::{AppConfig, SnapshotRepositoryBackendKind};
+use crate::filesystem::{existing_root, Space};
 use anyhow::{Context, Result};
-use nix::sys::statvfs::statvfs;
 use tracing::warn;
 
 const FIRST_REQUEST_CPU_SAMPLE_WINDOW: Duration = Duration::from_millis(100);
@@ -20,6 +21,9 @@ pub struct DiskMetric {
     pub filesystem_type: String,
     pub used_bytes: u64,
     pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub filesystem_id: String,
+    pub backs_agentenv_data: bool,
 }
 
 /// Latest sampled host resource snapshot used in node observability responses.
@@ -41,6 +45,7 @@ pub struct HostMetrics {
 /// measured value immediately.
 #[derive(Clone)]
 pub struct HostMetricsCollector {
+    data_paths: Arc<[PathBuf]>,
     previous_cpu: Arc<RwLock<Option<CpuSample>>>,
     cgroup_files: Arc<CgroupFilePaths>,
 }
@@ -68,8 +73,38 @@ struct CgroupFilePaths {
 impl HostMetricsCollector {
     pub fn new() -> Self {
         Self {
+            data_paths: Arc::default(),
             previous_cpu: Arc::new(RwLock::new(None)),
             cgroup_files: Arc::new(CgroupFilePaths::detect()),
+        }
+    }
+
+    pub(super) fn for_node(config: &AppConfig) -> Self {
+        let layout = config.image_cache_layout();
+        let mut paths = vec![
+            config.home_path.clone(),
+            config.home_path.join("volumes"),
+            config.orchestrator.persisted_sandbox_store_path.clone(),
+            config.snapshot.local_root.clone(),
+            config.snapshot.local_root.join("cache"),
+            layout.root_dir,
+            layout.commit_store,
+            layout.remote_blocks_dir,
+            layout.memory_blocks_dir,
+        ];
+        paths.extend(config.firecracker.work_dir.iter().cloned());
+        paths.extend(config.qemu.work_dir.iter().cloned());
+        if config.snapshot.repository_backend == SnapshotRepositoryBackendKind::PosixFs {
+            if let Some(posix) = &config.backend.posix_fs {
+                paths.push(posix.snapshot_store.clone());
+            }
+        }
+        if config.p2p.enabled {
+            paths.push(config.p2p.store_dir.clone());
+        }
+        Self {
+            data_paths: paths.into(),
+            ..Self::new()
         }
     }
 
@@ -136,7 +171,7 @@ impl HostMetricsCollector {
             cpu_count,
             memory_used_bytes,
             memory_total_bytes,
-            disks: Self::read_disk_metrics()?,
+            disks: Self::read_disk_metrics(&self.data_paths)?,
         })
     }
 
@@ -270,38 +305,54 @@ impl HostMetricsCollector {
         current.saturating_sub(inactive_file)
     }
 
-    fn read_disk_metrics() -> Result<Vec<DiskMetric>> {
-        let mounts = parse_mounts(
-            &fs::read_to_string("/proc/self/mounts").context("read /proc/self/mounts")?,
-        );
-        let mut seen_mount_points = HashSet::new();
+    fn read_disk_metrics(paths: &[PathBuf]) -> Result<Vec<DiskMetric>> {
+        let info = fs::read_to_string("/proc/self/mountinfo").context("read mountinfo")?;
+        Ok(Self::disk_metrics(&parse_mounts(&info), paths))
+    }
+
+    fn disk_metrics(mounts: &[MountEntry], paths: &[PathBuf]) -> Vec<DiskMetric> {
+        // Use the most specific mount *component* of each configured path.
+        // Bind aliases share st_dev, so only one observation participates in placement.
+        let mut seen = HashSet::new();
         let mut disks = Vec::new();
-
-        for mount in mounts {
-            if !seen_mount_points.insert(mount.mount_point.clone()) {
-                continue;
+        let data_mounts: HashSet<_> = paths
+            .iter()
+            .filter_map(|path| existing_root(path).ok())
+            .filter_map(|root| {
+                mounts
+                    .iter()
+                    .filter(|m| root.starts_with(&m.mount_point))
+                    .max_by_key(|m| m.mount_point.len())
+                    .map(|m| &m.mount_point)
+            })
+            .collect();
+        // Sample data roots first, even when excluded by the generic mount filter.
+        for data in [true, false] {
+            for mount in mounts {
+                if data_mounts.contains(&mount.mount_point) != data
+                    || (!data && !Self::is_real_mount(mount))
+                {
+                    continue;
+                }
+                let Ok(space) = Space::read(Path::new(&mount.mount_point)) else {
+                    continue;
+                };
+                if !seen.insert(space.dev) {
+                    continue;
+                }
+                disks.push(DiskMetric {
+                    mount_point: mount.mount_point.clone(),
+                    device: mount.device.clone(),
+                    filesystem_type: mount.filesystem_type.clone(),
+                    used_bytes: space.used,
+                    total_bytes: space.total,
+                    available_bytes: space.available,
+                    filesystem_id: space.dev.to_string(),
+                    backs_agentenv_data: data,
+                });
             }
-            if !Self::is_real_mount(&mount) {
-                continue;
-            }
-
-            let Ok(stats) = statvfs(Path::new(&mount.mount_point)) else {
-                continue;
-            };
-
-            let block_size = stats.fragment_size();
-            let total_bytes = stats.blocks().saturating_mul(block_size);
-            let free_bytes = stats.blocks_free().saturating_mul(block_size);
-            disks.push(DiskMetric {
-                mount_point: mount.mount_point,
-                device: mount.device,
-                filesystem_type: mount.filesystem_type,
-                used_bytes: total_bytes.saturating_sub(free_bytes),
-                total_bytes,
-            });
         }
-
-        Ok(disks)
+        disks
     }
 
     fn is_real_mount(mount: &MountEntry) -> bool {
@@ -391,10 +442,11 @@ fn parse_mounts(content: &str) -> Vec<MountEntry> {
     content
         .lines()
         .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let device = decode_mount_field(fields.next()?);
-            let mount_point = decode_mount_field(fields.next()?);
+            let (mount, source) = line.split_once(" - ")?;
+            let mount_point = decode_mount_field(mount.split_whitespace().nth(4)?);
+            let mut fields = source.split_whitespace();
             let filesystem_type = fields.next()?.to_string();
+            let device = decode_mount_field(fields.next()?);
             Some(MountEntry {
                 device,
                 mount_point,
@@ -549,7 +601,8 @@ mod tests {
 
     #[test]
     fn parse_mounts_extracts_device_mount_and_fs_type() {
-        let mounts = parse_mounts("/dev/root / ext4 rw 0 0\nproc /proc proc rw 0 0\n");
+        let mounts =
+            parse_mounts("1 0 8:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / /proc rw - proc proc rw\n");
         assert_eq!(
             mounts,
             vec![
@@ -565,5 +618,21 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn data_mounts_use_longest_component_and_deduplicate_aliases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let nested = root.join("workspace");
+        std::fs::create_dir(&nested).unwrap();
+        let mounts = parse_mounts(&format!(
+            "1 0 8:1 / {} rw - ext4 /dev/test rw\n2 1 8:1 / {} rw - overlay overlay rw\n3 1 0:2 / /proc rw - proc proc rw",
+            root.display(), nested.display()));
+        let disks = HostMetricsCollector::disk_metrics(&mounts, &[nested.join("future")]);
+        assert_eq!(disks.len(), 1);
+        assert_eq!(disks[0].mount_point, nested.to_string_lossy());
+        assert!(disks[0].backs_agentenv_data);
+        assert!(!HostMetricsCollector::disk_metrics(&mounts, &[])[0].backs_agentenv_data);
     }
 }

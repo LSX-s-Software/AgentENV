@@ -1862,6 +1862,22 @@ pub struct DiskMetrics {
     /// Total space in bytes
     #[serde(rename = "totalBytes")]
     pub total_bytes: u64,
+
+    /// Whether this filesystem backs AgentENV data or caches
+    #[serde(rename = "backsAgentenvData")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backs_agentenv_data: Option<bool>,
+
+    /// Space available to unprivileged writers, excluding reserved blocks
+    #[serde(rename = "availableBytes")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_bytes: Option<u64>,
+
+    /// Opaque filesystem identity within this runtime instance
+    #[serde(rename = "filesystemId")]
+    #[validate(custom(function = "check_xss_string"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filesystem_id: Option<String>,
 }
 
 impl DiskMetrics {
@@ -1879,6 +1895,9 @@ impl DiskMetrics {
             filesystem_type,
             used_bytes,
             total_bytes,
+            backs_agentenv_data: None,
+            available_bytes: None,
+            filesystem_id: None,
         }
     }
 }
@@ -1899,6 +1918,21 @@ impl std::fmt::Display for DiskMetrics {
             Some(self.used_bytes.to_string()),
             Some("totalBytes".to_string()),
             Some(self.total_bytes.to_string()),
+            self.backs_agentenv_data
+                .as_ref()
+                .map(|backs_agentenv_data| {
+                    [
+                        "backsAgentenvData".to_string(),
+                        backs_agentenv_data.to_string(),
+                    ]
+                    .join(",")
+                }),
+            self.available_bytes.as_ref().map(|available_bytes| {
+                ["availableBytes".to_string(), available_bytes.to_string()].join(",")
+            }),
+            self.filesystem_id.as_ref().map(|filesystem_id| {
+                ["filesystemId".to_string(), filesystem_id.to_string()].join(",")
+            }),
         ];
 
         write!(
@@ -1925,6 +1959,9 @@ impl std::str::FromStr for DiskMetrics {
             pub filesystem_type: Vec<String>,
             pub used_bytes: Vec<u64>,
             pub total_bytes: Vec<u64>,
+            pub backs_agentenv_data: Vec<bool>,
+            pub available_bytes: Vec<u64>,
+            pub filesystem_id: Vec<String>,
         }
 
         let mut intermediate_rep = IntermediateRep::default();
@@ -1966,6 +2003,18 @@ impl std::str::FromStr for DiskMetrics {
                     "totalBytes" => intermediate_rep.total_bytes.push(
                         <u64 as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
                     ),
+                    #[allow(clippy::redundant_clone)]
+                    "backsAgentenvData" => intermediate_rep.backs_agentenv_data.push(
+                        <bool as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
+                    ),
+                    #[allow(clippy::redundant_clone)]
+                    "availableBytes" => intermediate_rep.available_bytes.push(
+                        <u64 as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
+                    ),
+                    #[allow(clippy::redundant_clone)]
+                    "filesystemId" => intermediate_rep.filesystem_id.push(
+                        <String as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
+                    ),
                     _ => {
                         return std::result::Result::Err(
                             "Unexpected key while parsing DiskMetrics".to_string(),
@@ -2005,6 +2054,9 @@ impl std::str::FromStr for DiskMetrics {
                 .into_iter()
                 .next()
                 .ok_or_else(|| "totalBytes missing in DiskMetrics".to_string())?,
+            backs_agentenv_data: intermediate_rep.backs_agentenv_data.into_iter().next(),
+            available_bytes: intermediate_rep.available_bytes.into_iter().next(),
+            filesystem_id: intermediate_rep.filesystem_id.into_iter().next(),
         })
     }
 }
@@ -5878,6 +5930,11 @@ impl std::convert::TryFrom<HeaderValue> for header::IntoHeaderValue<NodeDetail> 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, validator::Validate)]
 #[cfg_attr(feature = "conversion", derive(frunk::LabelledGeneric))]
 pub struct NodeMetrics {
+    /// Time of the node resource sample in Unix milliseconds
+    #[serde(rename = "reportedAtUnixMs")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reported_at_unix_ms: Option<i64>,
+
     /// Number of allocated CPU cores for the active running sandboxes (excludes paused)
     #[serde(rename = "allocatedCPU")]
     pub allocated_cpu: u32,
@@ -5930,6 +5987,7 @@ impl NodeMetrics {
         paused_allocated_memory_bytes: u64,
     ) -> NodeMetrics {
         NodeMetrics {
+            reported_at_unix_ms: None,
             allocated_cpu,
             cpu_percent,
             cpu_count,
@@ -5949,6 +6007,15 @@ impl NodeMetrics {
 impl std::fmt::Display for NodeMetrics {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let params: Vec<Option<String>> = vec![
+            self.reported_at_unix_ms
+                .as_ref()
+                .map(|reported_at_unix_ms| {
+                    [
+                        "reportedAtUnixMs".to_string(),
+                        reported_at_unix_ms.to_string(),
+                    ]
+                    .join(",")
+                }),
             Some("allocatedCPU".to_string()),
             Some(self.allocated_cpu.to_string()),
             Some("cpuPercent".to_string()),
@@ -5987,6 +6054,7 @@ impl std::str::FromStr for NodeMetrics {
         #[derive(Default)]
         #[allow(dead_code)]
         struct IntermediateRep {
+            pub reported_at_unix_ms: Vec<i64>,
             pub allocated_cpu: Vec<u32>,
             pub cpu_percent: Vec<u32>,
             pub cpu_count: Vec<u32>,
@@ -6017,6 +6085,10 @@ impl std::str::FromStr for NodeMetrics {
             if let Some(key) = key_result {
                 #[allow(clippy::match_single_binding)]
                 match key {
+                    #[allow(clippy::redundant_clone)]
+                    "reportedAtUnixMs" => intermediate_rep.reported_at_unix_ms.push(
+                        <i64 as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
+                    ),
                     #[allow(clippy::redundant_clone)]
                     "allocatedCPU" => intermediate_rep.allocated_cpu.push(
                         <u32 as std::str::FromStr>::from_str(val).map_err(|x| x.to_string())?,
@@ -6071,6 +6143,7 @@ impl std::str::FromStr for NodeMetrics {
 
         // Use the intermediate representation to return the struct
         std::result::Result::Ok(NodeMetrics {
+            reported_at_unix_ms: intermediate_rep.reported_at_unix_ms.into_iter().next(),
             allocated_cpu: intermediate_rep
                 .allocated_cpu
                 .into_iter()

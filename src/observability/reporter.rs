@@ -313,8 +313,7 @@ impl ObservabilityReporter {
             .context("failed to collect heartbeat snapshot")?;
         snapshot.machine_info.cpu_config_json = cpu_config_json;
         let node_id = snapshot.node_id.clone();
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        let req = Self::build_heartbeat_request(snapshot, now_ms, p2p_endpoint, status_sync_token);
+        let req = Self::build_heartbeat_request(snapshot, p2p_endpoint, status_sync_token);
 
         let mut request = Request::new(req);
         request.set_timeout(GRPC_CALL_TIMEOUT);
@@ -416,7 +415,6 @@ impl ObservabilityReporter {
 
     fn build_heartbeat_request(
         snapshot: super::NodeSnapshot,
-        now_ms: i64,
         p2p_endpoint: Option<&P2pEndpoint>,
         status_sync_token: &str,
     ) -> scheduler::HeartbeatRequest {
@@ -458,13 +456,16 @@ impl ObservabilityReporter {
                         filesystem_type: disk.filesystem_type,
                         used_bytes: disk.used_bytes,
                         total_bytes: disk.total_bytes,
+                        available_bytes: Some(disk.available_bytes),
+                        filesystem_id: disk.filesystem_id,
+                        backs_agentenv_data: disk.backs_agentenv_data,
                     })
                     .collect(),
                 sandbox_count: snapshot.sandbox_count,
                 sandbox_starting_count: snapshot.sandbox_starting_count,
                 create_successes: snapshot.create_successes,
                 create_fails: snapshot.create_fails,
-                reported_at_unix_ms: now_ms,
+                reported_at_unix_ms: snapshot.metrics.reported_at_unix_ms,
                 paused_sandbox_count: snapshot.paused_sandbox_count,
                 paused_allocated_cpu: snapshot.metrics.paused_allocated_cpu,
                 paused_allocated_memory_bytes: snapshot.metrics.paused_allocated_memory_bytes,
@@ -643,9 +644,13 @@ mod tests {
             service.set_draining(draining);
             assert!(!changes.has_changed()?);
             let snapshot = service.node_snapshot().await?;
-            let request = ObservabilityReporter::build_heartbeat_request(snapshot, 1, None, "sync");
+            let request = ObservabilityReporter::build_heartbeat_request(snapshot, None, "sync");
             assert_eq!(request.status_sync_token, "sync");
             let reported = request.snapshot.unwrap();
+            assert!(reported.reported_at_unix_ms > 0);
+            assert!(reported.disks.iter().any(|d| d.backs_agentenv_data
+                && d.available_bytes.is_some()
+                && !d.filesystem_id.is_empty()));
             assert_eq!(reported.status(), expected);
             assert_eq!(
                 reported.status_changed_at_unix_ms,

@@ -114,6 +114,7 @@ pub struct ResolvedImageCacheConfig {
     pub root_dir: PathBuf,
     pub commit_store: PathBuf,
     pub remote_blocks_dir: PathBuf,
+    pub memory_blocks_dir: PathBuf,
     pub remote_blocks_size_gb: u32,
     pub capacity_bytes: Option<u64>,
     pub open_evict_idle_secs: u64,
@@ -159,6 +160,7 @@ impl ImageCacheConfig {
         ResolvedImageCacheConfig {
             commit_store: root_dir.join(IMAGE_CACHE_COMMIT_DIR),
             remote_blocks_dir: root_dir.join(IMAGE_CACHE_REMOTE_BLOCKS_DIR),
+            memory_blocks_dir: root_dir.join("memory-blocks"),
             root_dir,
             remote_blocks_size_gb,
             capacity_bytes,

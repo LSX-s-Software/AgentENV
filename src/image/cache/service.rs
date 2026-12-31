@@ -1066,6 +1066,7 @@ mod tests {
         ResolvedImageCacheConfig {
             commit_store: root_dir.join("commits"),
             remote_blocks_dir: root_dir.join("remote-blocks"),
+            memory_blocks_dir: root_dir.join("memory-blocks"),
             root_dir,
             remote_blocks_size_gb: 10,
             capacity_bytes: None,

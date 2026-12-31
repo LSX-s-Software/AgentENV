@@ -681,7 +681,7 @@ pub(crate) fn write_generated_overlaybd_global_configs(
     })?;
 
     let mut memory_cache = image_cache.clone();
-    memory_cache.remote_blocks_dir = image_cache.root_dir.join("memory-blocks");
+    memory_cache.remote_blocks_dir = image_cache.memory_blocks_dir.clone();
     memory_cache.remote_blocks_refill_size = MEMORY_BLOCKS_REFILL_SIZE;
     write_generated_overlaybd_global_config(
         &config.memory_snapshot.overlaybd_global_config_path,

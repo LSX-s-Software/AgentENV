@@ -112,6 +112,7 @@ type adminNodeResponse struct {
 		CPUConfigJSON   string `json:"cpuConfigJSON"`
 	} `json:"machineInfo"`
 	Metrics struct {
+		ReportedAtUnixMs           int64  `json:"reportedAtUnixMs,omitempty"`
 		AllocatedCPU               uint32 `json:"allocatedCPU"`
 		AllocatedMemoryBytes       uint64 `json:"allocatedMemoryBytes"`
 		CPUPercent                 uint32 `json:"cpuPercent"`
@@ -121,11 +122,14 @@ type adminNodeResponse struct {
 		PausedAllocatedCPU         uint32 `json:"pausedAllocatedCPU"`
 		PausedAllocatedMemoryBytes uint64 `json:"pausedAllocatedMemoryBytes"`
 		Disks                      []struct {
-			MountPoint     string `json:"mountPoint"`
-			Device         string `json:"device"`
-			FilesystemType string `json:"filesystemType"`
-			UsedBytes      uint64 `json:"usedBytes"`
-			TotalBytes     uint64 `json:"totalBytes"`
+			MountPoint        string  `json:"mountPoint"`
+			Device            string  `json:"device"`
+			FilesystemType    string  `json:"filesystemType"`
+			UsedBytes         uint64  `json:"usedBytes"`
+			TotalBytes        uint64  `json:"totalBytes"`
+			AvailableBytes    *uint64 `json:"availableBytes,omitempty"`
+			FilesystemID      string  `json:"filesystemId,omitempty"`
+			BacksAgentenvData bool    `json:"backsAgentenvData,omitempty"`
 		} `json:"disks"`
 	} `json:"metrics"`
 }
@@ -238,11 +242,14 @@ func reportFromAdmin(n *adminNodeResponse) *schedulerv1.HeartbeatRequest {
 	disks := make([]*schedulerv1.DiskMetric, 0, len(n.Metrics.Disks))
 	for _, d := range n.Metrics.Disks {
 		disks = append(disks, &schedulerv1.DiskMetric{
-			MountPoint:     d.MountPoint,
-			Device:         d.Device,
-			FilesystemType: d.FilesystemType,
-			UsedBytes:      d.UsedBytes,
-			TotalBytes:     d.TotalBytes,
+			MountPoint:        d.MountPoint,
+			Device:            d.Device,
+			FilesystemType:    d.FilesystemType,
+			UsedBytes:         d.UsedBytes,
+			TotalBytes:        d.TotalBytes,
+			AvailableBytes:    d.AvailableBytes,
+			FilesystemId:      d.FilesystemID,
+			BacksAgentenvData: d.BacksAgentenvData,
 		})
 	}
 	return &schedulerv1.HeartbeatRequest{
@@ -273,7 +280,7 @@ func reportFromAdmin(n *adminNodeResponse) *schedulerv1.HeartbeatRequest {
 			SandboxStartingCount:       n.SandboxStartingCnt,
 			CreateSuccesses:            n.CreateSuccesses,
 			CreateFails:                n.CreateFails,
-			ReportedAtUnixMs:           time.Now().UnixMilli(),
+			ReportedAtUnixMs:           n.Metrics.ReportedAtUnixMs,
 			PausedSandboxCount:         n.SandboxPausedCount,
 			PausedAllocatedCpu:         n.Metrics.PausedAllocatedCPU,
 			PausedAllocatedMemoryBytes: n.Metrics.PausedAllocatedMemoryBytes,

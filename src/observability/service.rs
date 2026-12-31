@@ -48,7 +48,8 @@ impl ObservabilityService {
         p2p_endpoint: Option<crate::p2p::P2pEndpoint>,
     ) -> Self {
         let machine_info = detect_machine_info();
-        let host_metrics = HostMetricsCollector::new();
+        let host_metrics =
+            HostMetricsCollector::for_node(crate::cfg::ConfigManager::global_config());
         let cpu_config_json = if let Some(p) = cpu_template_helper {
             super::machine::dump_cpu_config(p).await
         } else {
@@ -117,6 +118,7 @@ impl ObservabilityService {
     /// Returns the latest node snapshot exposed by the admin/node APIs and heartbeat reporting.
     pub async fn node_snapshot(&self) -> Result<NodeSnapshot> {
         let runtime = self.orchestrator.metrics_snapshot().await?;
+        let reported_at_unix_ms = Utc::now().timestamp_millis();
         let host = self.host_metrics.collect();
 
         // Admin consumers (e.g. a newly elected scheduler rebuilding state,
@@ -142,6 +144,7 @@ impl ObservabilityService {
             sandbox_count: runtime.running_sandbox_count,
             sandbox_ids: self.orchestrator.list_sandbox_ids().await?,
             metrics: NodeMetricsSnapshot {
+                reported_at_unix_ms,
                 allocated_cpu: runtime.allocated_cpu,
                 allocated_memory_bytes: runtime.allocated_memory_bytes,
                 cpu_percent: host.cpu_percent,
